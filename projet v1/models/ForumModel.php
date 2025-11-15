@@ -243,5 +243,109 @@ class ForumModel {
     
     return $this->conn->lastInsertId();
 }
+/**
+ * Get questions with user vote status
+ */
+public function getQuestionsWithVotes($filter = 'all', $search = '', $limit = 10, $offset = 0, $userId = null) {
+    $query = "SELECT 
+        q.*,
+        u.username,
+        u.avatar,
+        c.name as category_name,
+        c.icon as category_icon,
+        c.color as category_color,
+        (SELECT COUNT(*) FROM forum_answers WHERE question_id = q.id) as answer_count";
+    
+    // Add user vote if logged in
+    if ($userId) {
+        $query .= ",
+        (SELECT vote_type FROM forum_question_votes 
+         WHERE question_id = q.id AND user_id = :user_id) as user_vote";
+    }
+    
+    $query .= " FROM forum_questions q
+        LEFT JOIN users u ON q.user_id = u.id
+        LEFT JOIN forum_categories c ON q.category_id = c.id
+        WHERE 1=1";
+    
+    $params = [];
+    
+    // Add user_id parameter if provided
+    if ($userId) {
+        $params[':user_id'] = $userId;
+    }
+    
+    // Apply search filter
+    if (!empty($search)) {
+        $query .= " AND (q.title LIKE :search OR q.content LIKE :search OR q.tags LIKE :search)";
+        $params[':search'] = '%' . $search . '%';
+    }
+    
+    // Apply filter
+    switch($filter) {
+        case 'popular':
+            $query .= " AND q.votes > 5";
+            break;
+        case 'recent':
+            $query .= " AND q.created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)";
+            break;
+        case 'solved':
+            $query .= " AND q.is_solved = 1";
+            break;
+        case 'unanswered':
+            $query .= " AND (SELECT COUNT(*) FROM forum_answers WHERE question_id = q.id) = 0";
+            break;
+    }
+    
+    // Order by date
+    $query .= " ORDER BY q.created_at DESC LIMIT :limit OFFSET :offset";
+    
+    $stmt = $this->conn->prepare($query);
+    
+    // Bind parameters
+    foreach ($params as $key => $value) {
+        $stmt->bindValue($key, $value);
+    }
+    $stmt->bindValue(':limit', $limit, PDO::PARAM_INT);
+    $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+    
+    
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
 }
+
+/**
+ * Get answers with user vote status
+ */
+public function getAnswersWithVotes($questionId, $userId = null) {
+    $query = "SELECT 
+        a.*,
+        u.username,
+        u.avatar";
+    
+    // Add user vote if logged in
+    if ($userId) {
+        $query .= ",
+        (SELECT vote_type FROM forum_answer_votes 
+         WHERE answer_id = a.id AND user_id = :user_id) as user_vote";
+    }
+    
+    $query .= " FROM forum_answers a
+        LEFT JOIN users u ON a.user_id = u.id
+        WHERE a.question_id = :question_id
+        ORDER BY a.is_accepted DESC, a.votes DESC, a.created_at ASC";
+    
+    $stmt = $this->conn->prepare($query);
+    $stmt->bindValue(':question_id', $questionId, PDO::PARAM_INT);
+    
+    if ($userId) {
+        $stmt->bindValue(':user_id', $userId, PDO::PARAM_INT);
+    }
+    
+    $stmt->execute();
+    
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+}
+
 ?>

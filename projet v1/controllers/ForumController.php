@@ -3,29 +3,29 @@ require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/../models/ForumModel.php';
 
 class ForumController {
-    public $forumModel; // Changed to public so new-question.php can access it
+    public $forumModel; 
     
     public function __construct() {
         $this->forumModel = new ForumModel();
     }
     
-    /**
-     * Display forum homepage
-     */
     public function index() {
-        $filter = $_GET['filter'] ?? 'all';
-        $search = $_GET['search'] ?? '';
-        $page = isset($_GET['page']) ? max(1, intval($_GET['page'])) : 1;
-        $perPage = 10;
-        $offset = ($page - 1) * $perPage;
-        
-        // Get questions
-        $questions = $this->forumModel->getQuestions($filter, $search, $perPage, $offset);
-        
-        // Get tags for each question
-        foreach ($questions as &$question) {
-            $question['tags'] = $this->forumModel->getQuestionTags($question['id']);
-        }
+    $filter = $_GET['filter'] ?? 'all';
+    $search = $_GET['search'] ?? '';
+    $page = isset($_GET['page']) ? max(1, intval($_GET['page'])) : 1;
+    $perPage = 10;
+    $offset = ($page - 1) * $perPage;
+    
+    // Get user ID if logged in
+    $userId = $_SESSION['user_id'] ?? null;
+    
+    // Get questions WITH user votes
+    $questions = $this->forumModel->getQuestionsWithVotes($filter, $search, $perPage, $offset, $userId);
+    
+    // Get tags for each question
+    foreach ($questions as &$question) {
+        $question['tags'] = $this->forumModel->getQuestionTags($question['id']);
+    }
         
         // Get statistics
         $stats = $this->forumModel->getStatistics();
@@ -44,9 +44,7 @@ class ForumController {
         require_once __DIR__ . '/../views/front end/forum_view.php';
     }
     
-    /**
-     * Handle question submission
-     */
+
     public function submitQuestion() {
         // Check if user is logged in
         if (!isset($_SESSION['user_id'])) {
@@ -102,9 +100,7 @@ class ForumController {
         }
     }
     
-    /**
-     * Display question detail
-     */
+
   public function showQuestion($id) {
     // Get question details
     $question = $this->forumModel->getQuestionById($id);

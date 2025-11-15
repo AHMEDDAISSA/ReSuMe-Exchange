@@ -131,7 +131,30 @@
                         </div>
                     <?php else: ?>
                         <?php foreach ($questions as $question): ?>
-                        <article class="question-item">
+                       <article class="question-item">
+                     <!-- ADD VOTING SECTION -->
+                        <div class="vote-container">
+                         <button class="vote-btn vote-up" 
+                                    data-type="question" 
+                                 data-id="<?= $question['id'] ?>" 
+                                    data-vote="1"
+                                  <?= isset($question['user_vote']) && $question['user_vote'] == 1 ? 'class="vote-btn vote-up voted"' : '' ?>>
+                                <i class="fas fa-chevron-up"></i>
+                            </button>
+        
+                            <span class="vote-count <?= $question['votes'] > 0 ? 'positive' : ($question['votes'] < 0 ? 'negative' : '') ?>">
+                                <?= $question['votes'] ?>
+                            </span>
+        
+                            <button class="vote-btn vote-down" 
+                                    data-type="question" 
+                                    data-id="<?= $question['id'] ?>" 
+                                    data-vote="-1"
+                                    <?= isset($question['user_vote']) && $question['user_vote'] == -1 ? 'class="vote-btn vote-down voted"' : '' ?>>
+                                <i class="fas fa-chevron-down"></i>
+                            </button>
+                        </div>
+
                             <div class="question-stats">
                                 <div class="stat-box">
                                     <span class="stat-value"><?= $question['votes'] ?></span>
@@ -154,7 +177,7 @@
                                     <a href="question-detail.php?id=<?= $question['id'] ?>"><?= htmlspecialchars($question['title']) ?></a>
                                 </h3>
                                 <p class="question-excerpt">
-    <?= htmlspecialchars(mb_substr(strip_tags($question['content'] ?? ''), 0, 200)) ?>...
+                     <?= htmlspecialchars(mb_substr(strip_tags($question['content'] ?? ''), 0, 200)) ?>...
 </p>
                                 <div class="question-footer">
                                     <div class="question-tags">
@@ -260,6 +283,12 @@
             }
         });
     </script>
+    <script>
+    document.body.dataset.userLoggedIn = '<?= isset($_SESSION['user_id']) ? 'true' : 'false' ?>';
+</script>
+
+
+<script src="./assets/js/forum-voting.js"></script>
 </body>
 </html>
 

@@ -158,3 +158,130 @@ INSERT INTO question_tags (question_id, tag_id) VALUES
 (4, 10), (4, 11), (4, 12),
 (5, 13), (5, 14), (5, 15),
 (6, 1), (6, 16), (6, 17);
+
+-- =============================================
+-- VOTING SYSTEM TABLES
+-- =============================================
+
+-- Table for storing votes on questions
+CREATE TABLE IF NOT EXISTS forum_question_votes (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    question_id INT NOT NULL,
+    user_id INT NOT NULL,
+    vote_type TINYINT NOT NULL COMMENT '-1 for downvote, 1 for upvote',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY unique_vote (question_id, user_id),
+    FOREIGN KEY (question_id) REFERENCES forum_questions(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_question (question_id),
+    INDEX idx_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Table for storing votes on answers
+CREATE TABLE IF NOT EXISTS forum_answer_votes (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    answer_id INT NOT NULL,
+    user_id INT NOT NULL,
+    vote_type TINYINT NOT NULL COMMENT '-1 for downvote, 1 for upvote',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY unique_vote (answer_id, user_id),
+    FOREIGN KEY (answer_id) REFERENCES forum_answers(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    INDEX idx_answer (answer_id),
+    INDEX idx_user (user_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Update forum_questions table (if votes column doesn't exist)
+ALTER TABLE forum_questions 
+ADD COLUMN IF NOT EXISTS votes INT DEFAULT 0,
+ADD INDEX idx_votes (votes);
+
+-- Update forum_answers table (if votes column doesn't exist)
+ALTER TABLE forum_answers 
+ADD COLUMN IF NOT EXISTS votes INT DEFAULT 0,
+ADD INDEX idx_votes (votes);
+
+-- Trigger to automatically update question vote count
+DELIMITER $$
+CREATE TRIGGER after_question_vote_insert 
+AFTER INSERT ON forum_question_votes
+FOR EACH ROW
+BEGIN
+    UPDATE forum_questions 
+    SET votes = (
+        SELECT COALESCE(SUM(vote_type), 0) 
+        FROM forum_question_votes 
+        WHERE question_id = NEW.question_id
+    )
+    WHERE id = NEW.question_id;
+END$$
+
+CREATE TRIGGER after_question_vote_update 
+AFTER UPDATE ON forum_question_votes
+FOR EACH ROW
+BEGIN
+    UPDATE forum_questions 
+    SET votes = (
+        SELECT COALESCE(SUM(vote_type), 0) 
+        FROM forum_question_votes 
+        WHERE question_id = NEW.question_id
+    )
+    WHERE id = NEW.question_id;
+END$$
+
+CREATE TRIGGER after_question_vote_delete 
+AFTER DELETE ON forum_question_votes
+FOR EACH ROW
+BEGIN
+    UPDATE forum_questions 
+    SET votes = (
+        SELECT COALESCE(SUM(vote_type), 0) 
+        FROM forum_question_votes 
+        WHERE question_id = OLD.question_id
+    )
+    WHERE id = OLD.question_id;
+END$$
+
+-- Trigger to automatically update answer vote count
+CREATE TRIGGER after_answer_vote_insert 
+AFTER INSERT ON forum_answer_votes
+FOR EACH ROW
+BEGIN
+    UPDATE forum_answers 
+    SET votes = (
+        SELECT COALESCE(SUM(vote_type), 0) 
+        FROM forum_answer_votes 
+        WHERE answer_id = NEW.answer_id
+    )
+    WHERE id = NEW.answer_id;
+END$$
+
+CREATE TRIGGER after_answer_vote_update 
+AFTER UPDATE ON forum_answer_votes
+FOR EACH ROW
+BEGIN
+    UPDATE forum_answers 
+    SET votes = (
+        SELECT COALESCE(SUM(vote_type), 0) 
+        FROM forum_answer_votes 
+        WHERE answer_id = NEW.answer_id
+    )
+    WHERE id = NEW.answer_id;
+END$$
+
+CREATE TRIGGER after_answer_vote_delete 
+AFTER DELETE ON forum_answer_votes
+FOR EACH ROW
+BEGIN
+    UPDATE forum_answers 
+    SET votes = (
+        SELECT COALESCE(SUM(vote_type), 0) 
+        FROM forum_answer_votes 
+        WHERE answer_id = OLD.answer_id
+    )
+    WHERE id = OLD.answer_id;
+END$$
+
+DELIMITER ;

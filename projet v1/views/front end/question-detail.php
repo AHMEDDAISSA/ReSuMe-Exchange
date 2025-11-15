@@ -1,10 +1,63 @@
+<?php
+session_start();
+require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../controllers/ForumController.php';
+require_once __DIR__ . '/../../models/VoteModel.php';
+
+$controller = new ForumController();
+$questionId = $_GET['id'] ?? 0;
+
+if (!$questionId) {
+    header("Location: forum.php");
+    exit();
+}
+
+$data = $controller->showQuestion($questionId);
+$question = $data['question'];
+$tags = $data['tags'];
+$answers = $data['answers'];
+
+// Get user votes if logged in
+$userId = $_SESSION['user_id'] ?? null;
+$questionUserVote = 0;
+$answerVotes = [];
+
+if ($userId) {
+    $voteModel = new VoteModel();
+    
+    // Get question vote
+    $voteData = $voteModel->getUserQuestionVote($userId, $questionId);
+    if ($voteData) {
+        $questionUserVote = $voteData['vote_type'];
+    }
+    
+    // Get answer votes
+    if (!empty($answers)) {
+        $answerIds = array_column($answers, 'id');
+        $answerVotes = $voteModel->getUserAnswerVotes($userId, $answerIds);
+    }
+}
+
+// Helper function for time ago
+function getTimeAgo($datetime) {
+    $timestamp = strtotime($datetime);
+    $diff = time() - $timestamp;
+    
+    if ($diff < 60) return "Il y a quelques secondes";
+    if ($diff < 3600) return "Il y a " . floor($diff / 60) . " minute" . (floor($diff / 60) > 1 ? 's' : '');
+    if ($diff < 86400) return "Il y a " . floor($diff / 3600) . " heure" . (floor($diff / 3600) > 1 ? 's' : '');
+    if ($diff < 604800) return "Il y a " . floor($diff / 86400) . " jour" . (floor($diff / 86400) > 1 ? 's' : '');
+    return date('d/m/Y à H:i', $timestamp);
+}
+?>
 <!DOCTYPE html>
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Question - Forum ReUseMe</title>
+    <title><?= htmlspecialchars($question['title']) ?> - Forum ReUseMe</title>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <link rel="stylesheet" href="../../css/forum-voting.css">
     <style>
         :root {
             --main-yellow: #f9e79f;
@@ -29,7 +82,6 @@
             color: var(--text-dark);
             line-height: 1.6;
             overflow-x: hidden;
-            position: relative;
         }
 
         /* Background Animations */
@@ -104,24 +156,9 @@
             align-items: center;
         }
 
-        .nav-logo {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            transition: all 0.4s ease;
-        }
-
-        .nav-logo:hover {
-            transform: scale(1.05);
-        }
-
-        .logo-text {
-            font-size: 24px;
-            font-weight: bold;
-            background: var(--gold-gradient);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            background-clip: text;
+        .nav-logo img {
+            height: 50px;
+            width: auto;
         }
 
         .nav-menu {
@@ -154,6 +191,38 @@
             box-shadow: 0 6px 18px rgba(255, 215, 0, 0.4);
         }
 
+        .dropdown {
+            position: relative;
+        }
+
+        .dropdown-content {
+            display: none;
+            position: absolute;
+            top: 100%;
+            left: 0;
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(20px);
+            min-width: 220px;
+            border-radius: 15px;
+            box-shadow: 0 15px 35px rgba(0, 0, 0, 0.15);
+            padding: 10px 0;
+            border: 1px solid var(--main-yellow);
+        }
+
+        .dropdown:hover .dropdown-content {
+            display: block;
+        }
+
+        .dropdown-content a {
+            padding: 12px 20px;
+            display: block;
+        }
+
+        .dropdown-content a:hover {
+            background: rgba(249, 231, 159, 0.2);
+            transform: translateX(5px);
+        }
+
         /* Container */
         .question-detail-container {
             max-width: 1200px;
@@ -177,14 +246,39 @@
         .breadcrumb a {
             color: #FF9500;
             text-decoration: none;
-            transition: all 0.3s ease;
         }
 
-        .breadcrumb a:hover {
-            color: #d4ac0d;
+        /* Alert Messages */
+        .alert {
+            padding: 16px 24px;
+            border-radius: 12px;
+            margin-bottom: 25px;
+            display: none;
+            animation: slideDown 0.4s ease;
         }
 
-        /* Question Detail Card */
+        .alert.show {
+            display: block;
+        }
+
+        .alert-success {
+            background: #d4edda;
+            color: #155724;
+            border-left: 4px solid #28a745;
+        }
+
+        .alert-error {
+            background: #f8d7da;
+            color: #721c24;
+            border-left: 4px solid #dc3545;
+        }
+
+        @keyframes slideDown {
+            from { opacity: 0; transform: translateY(-20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* Question Detail */
         .question-detail {
             background: rgba(255, 255, 255, 0.95);
             border-radius: 20px;
@@ -192,11 +286,6 @@
             box-shadow: var(--card-shadow);
             margin-bottom: 30px;
             border: 2px solid var(--accent-yellow);
-            transition: all 0.3s ease;
-        }
-
-        .question-detail:hover {
-            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.12);
         }
 
         .question-header-section {
@@ -205,12 +294,13 @@
             margin-bottom: 30px;
         }
 
-        /* Vote Section */
-        .vote-section {
+        /* Vote Section - Override with voting system styles */
+        .vote-container {
             display: flex;
             flex-direction: column;
             align-items: center;
-            gap: 10px;
+            gap: 12px;
+            min-width: 70px;
         }
 
         .vote-btn {
@@ -228,21 +318,36 @@
             transition: all 0.3s ease;
         }
 
-        .vote-btn:hover {
+        .vote-btn:hover:not(:disabled) {
             background: var(--gold-gradient);
             color: white;
             transform: scale(1.1);
             box-shadow: 0 6px 20px rgba(255, 215, 0, 0.4);
         }
 
+        .vote-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .vote-btn.voted {
+            background: var(--gold-gradient);
+            color: white;
+            border-color: #FF9500;
+        }
+
         .vote-count {
             font-size: 28px;
             font-weight: 700;
             color: var(--text-dark);
-            background: var(--gold-gradient);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            background-clip: text;
+        }
+
+        .vote-count.positive {
+            color: #28a745;
+        }
+
+        .vote-count.negative {
+            color: #dc3545;
         }
 
         .question-main-content {
@@ -254,7 +359,6 @@
             font-weight: 700;
             margin-bottom: 20px;
             color: var(--text-dark);
-            line-height: 1.3;
         }
 
         .question-detail-meta {
@@ -295,15 +399,7 @@
             border-radius: 20px;
             font-size: 13px;
             font-weight: 500;
-            transition: all 0.3s ease;
             border: 1px solid var(--accent-yellow);
-        }
-
-        .tag:hover {
-            background: var(--gold-gradient);
-            color: white;
-            transform: translateY(-2px);
-            box-shadow: 0 4px 12px rgba(255, 215, 0, 0.3);
         }
 
         .question-body {
@@ -311,19 +407,7 @@
             line-height: 1.8;
             color: #5a4b00;
             margin-bottom: 30px;
-        }
-
-        .question-body p {
-            margin-bottom: 15px;
-        }
-
-        .question-body ul {
-            margin: 15px 0;
-            padding-left: 30px;
-        }
-
-        .question-body li {
-            margin-bottom: 10px;
+            white-space: pre-wrap;
         }
 
         .question-actions {
@@ -332,7 +416,6 @@
             margin-top: 30px;
             padding-top: 20px;
             border-top: 2px solid rgba(247, 220, 111, 0.3);
-            flex-wrap: wrap;
         }
 
         .action-btn {
@@ -347,14 +430,11 @@
             font-size: 14px;
             color: var(--text-dark);
             transition: all 0.3s ease;
-            font-weight: 500;
         }
 
         .action-btn:hover {
             background: var(--gold-gradient);
             color: white;
-            transform: translateY(-2px);
-            box-shadow: 0 4px 12px rgba(255, 215, 0, 0.3);
         }
 
         .question-author {
@@ -372,14 +452,12 @@
             width: 60px;
             height: 60px;
             border-radius: 50%;
-            border: 3px solid var(--gold-gradient);
+            border: 3px solid #FF9500;
         }
 
         .author-name {
             font-weight: 700;
             font-size: 16px;
-            color: var(--text-dark);
-            margin-bottom: 5px;
         }
 
         .author-stats {
@@ -414,26 +492,6 @@
             background: var(--gold-gradient);
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
-            background-clip: text;
-        }
-
-        .sort-select {
-            padding: 10px 15px;
-            border: 2px solid var(--accent-yellow);
-            border-radius: 12px;
-            font-size: 14px;
-            cursor: pointer;
-            background: rgba(249, 231, 159, 0.2);
-            color: var(--text-dark);
-            font-weight: 500;
-            font-family: 'Poppins', sans-serif;
-            transition: all 0.3s ease;
-        }
-
-        .sort-select:focus {
-            outline: none;
-            border-color: #FF9500;
-            box-shadow: 0 0 0 3px rgba(255, 149, 0, 0.1);
         }
 
         .answer-item {
@@ -456,23 +514,7 @@
             line-height: 1.8;
             color: #5a4b00;
             margin-bottom: 20px;
-        }
-
-        .answer-body p {
-            margin-bottom: 15px;
-        }
-
-        .answer-body ul {
-            margin: 15px 0;
-            padding-left: 30px;
-        }
-
-        .answer-body li {
-            margin-bottom: 10px;
-        }
-
-        .answer-body strong {
-            color: var(--text-dark);
+            white-space: pre-wrap;
         }
 
         .answer-footer {
@@ -481,6 +523,20 @@
             align-items: center;
             flex-wrap: wrap;
             gap: 15px;
+        }
+
+        .question-meta {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            font-size: 14px;
+        }
+
+        .user-avatar {
+            width: 45px;
+            height: 45px;
+            border-radius: 50%;
+            border: 3px solid #28a745;
         }
 
         .accepted-answer {
@@ -504,7 +560,6 @@
             display: flex;
             align-items: center;
             gap: 5px;
-            box-shadow: 0 4px 12px rgba(76, 175, 80, 0.3);
         }
 
         /* Answer Form */
@@ -520,10 +575,6 @@
             font-size: 22px;
             font-weight: 700;
             margin-bottom: 25px;
-            background: var(--gold-gradient);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            background-clip: text;
         }
 
         .form-group {
@@ -534,7 +585,6 @@
             display: block;
             font-weight: 600;
             margin-bottom: 10px;
-            color: var(--text-dark);
         }
 
         .form-group textarea {
@@ -547,15 +597,12 @@
             font-family: 'Poppins', sans-serif;
             resize: vertical;
             background: rgba(252, 243, 207, 0.2);
-            color: var(--text-dark);
-            transition: all 0.3s ease;
         }
 
         .form-group textarea:focus {
             outline: none;
             border-color: #FF9500;
             box-shadow: 0 0 0 3px rgba(255, 149, 0, 0.1);
-            background: white;
         }
 
         .submit-btn {
@@ -567,17 +614,19 @@
             font-size: 16px;
             font-weight: 600;
             cursor: pointer;
-            transition: all 0.3s ease;
-            font-family: 'Poppins', sans-serif;
-            box-shadow: 0 8px 25px rgba(255, 215, 0, 0.3);
             display: inline-flex;
             align-items: center;
             gap: 10px;
+            box-shadow: 0 8px 25px rgba(255, 215, 0, 0.3);
         }
 
         .submit-btn:hover {
             transform: translateY(-3px);
-            box-shadow: 0 12px 30px rgba(255, 215, 0, 0.4);
+        }
+
+        .submit-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
         }
 
         /* Footer */
@@ -592,9 +641,8 @@
             display: grid;
             grid-template-columns: repeat(3, 1fr);
             gap: 40px;
-            margin-bottom: 30px;
             max-width: 1400px;
-            margin: 0 auto;
+            margin: 0 auto 30px;
             padding: 0 20px;
         }
 
@@ -602,11 +650,6 @@
             font-size: 18px;
             margin-bottom: 20px;
             color: var(--main-yellow);
-        }
-
-        .footer-section p {
-            color: #ddd;
-            line-height: 1.8;
         }
 
         .footer-section ul {
@@ -620,12 +663,6 @@
         .footer-section ul li a {
             color: #ddd;
             text-decoration: none;
-            transition: all 0.3s ease;
-        }
-
-        .footer-section ul li a:hover {
-            color: var(--main-yellow);
-            transform: translateX(5px);
         }
 
         .social-links {
@@ -643,85 +680,30 @@
             color: white;
             border-radius: 50%;
             text-decoration: none;
-            transition: all 0.3s ease;
-        }
-
-        .social-links a:hover {
-            background: var(--gold-gradient);
-            transform: translateY(-5px);
         }
 
         .footer-bottom {
             text-align: center;
             padding-top: 20px;
             border-top: 1px solid rgba(255, 255, 255, 0.1);
-            color: #aaa;
             max-width: 1400px;
-            margin: 30px auto 0;
+            margin: 0 auto;
             padding: 20px;
         }
-        .dropdown-content {
-      display: none;
-      position: absolute;
-      top: 100%;
-      left: 0;
-      background: rgba(255, 255, 255, 0.95);
-      backdrop-filter: blur(20px);
-      min-width: 220px;
-      border-radius: 15px;
-      box-shadow: 0 15px 35px rgba(0, 0, 0, 0.15);
-      padding: 10px 0;
-      animation: dropdownFade 0.3s ease;
-      border: 1px solid var(--main-yellow);
-    }
-    .dropdown:hover .dropdown-content {
-      display: block;
-    }
-    .dropdown-content a {
-      padding: 12px 20px;
-      display: block;
-      transition: all 0.3s ease;
-      border-radius: 0;
-    }
-
-    .dropdown-content a:hover {
-      background: rgba(249, 231, 159, 0.2);
-      transform: translateX(5px);
-    }
-
 
         /* Responsive */
         @media (max-width: 768px) {
-            .question-detail, .answers-section, .answer-form {
-                padding: 20px;
-            }
-
-            .question-header-section {
-                flex-direction: column;
-                gap: 20px;
-            }
-
-            .vote-section {
-                flex-direction: row;
-            }
-
-            .question-detail-title {
-                font-size: 24px;
-            }
-
+            .question-header-section,
             .answer-item {
                 flex-direction: column;
-                gap: 15px;
+            }
+
+            .vote-container {
+                flex-direction: row;
             }
 
             .nav-menu {
                 flex-wrap: wrap;
-                gap: 5px;
-            }
-
-            .nav-menu li a {
-                padding: 8px 12px;
-                font-size: 13px;
             }
 
             .footer-content {
@@ -730,7 +712,7 @@
         }
     </style>
 </head>
-<body>
+<body data-user-logged-in="<?= $userId ? 'true' : 'false' ?>">
     <!-- Background Animations -->
     <div class="background-animations">
         <div class="floating-object"></div>
@@ -738,8 +720,8 @@
         <div class="floating-object"></div>
     </div>
 
-    <!-- Navigation Header -->
-   <nav class="navbar">
+    <!-- Navigation -->
+    <nav class="navbar">
         <div class="nav-container">
             <div class="nav-logo">
                 <img src="../../assets/images/logoo.png" alt="Logo ReUseMe">
@@ -747,7 +729,7 @@
             <ul class="nav-menu">
                 <li><a href="index.php"><i class="fas fa-home"></i> Accueil</a></li>
                 <li class="dropdown">
-                    <a href="#" class="nav-link"><i class="fas fa-box"></i> Produits <i class="fas fa-chevron-down"></i></a>
+                    <a href="#"><i class="fas fa-box"></i> Produits <i class="fas fa-chevron-down"></i></a>
                     <div class="dropdown-content">
                         <a href="list_accessoires.php"><i class="fas fa-couch"></i> Accessoires Maison</a>
                         <a href="list_vetement.php"><i class="fas fa-tshirt"></i> Vêtements</a>
@@ -767,92 +749,97 @@
     <div class="question-detail-container">
         <!-- Breadcrumb -->
         <div class="breadcrumb">
-            <a href="#">Accueil</a>
+            <a href="index.php">Accueil</a>
             <span>/</span>
-            <a href="#">Forum</a>
+            <a href="forum.php">Forum</a>
             <span>/</span>
             <span>Question</span>
         </div>
 
+        <!-- Alert Messages -->
+        <div id="alertMessage" class="alert"></div>
+
         <!-- Question Detail -->
         <div class="question-detail">
             <div class="question-header-section">
-                <div class="vote-section">
-                    <button class="vote-btn">
+                <!-- VOTING SECTION -->
+                <div class="vote-container">
+                    <button class="vote-btn vote-up <?= $questionUserVote == 1 ? 'voted' : '' ?>" 
+                            data-type="question" 
+                            data-id="<?= $question['id'] ?>" 
+                            data-vote="1">
                         <i class="fas fa-chevron-up"></i>
                     </button>
-                    <div class="vote-count">15</div>
-                    <button class="vote-btn">
+                    
+                    <span class="vote-count <?= $question['votes'] > 0 ? 'positive' : ($question['votes'] < 0 ? 'negative' : '') ?>">
+                        <?= $question['votes'] ?>
+                    </span>
+                    
+                    <button class="vote-btn vote-down <?= $questionUserVote == -1 ? 'voted' : '' ?>" 
+                            data-type="question" 
+                            data-id="<?= $question['id'] ?>" 
+                            data-vote="-1">
                         <i class="fas fa-chevron-down"></i>
                     </button>
                 </div>
 
                 <div class="question-main-content">
-                    <h1 class="question-detail-title">Comment réparer un écran de smartphone cassé ?</h1>
+                    <h1 class="question-detail-title"><?= htmlspecialchars($question['title']) ?></h1>
                     
                     <div class="question-detail-meta">
                         <div class="meta-item">
                             <i class="fas fa-user"></i>
-                            <span>Posté par <strong>Marie Dubois</strong></span>
+                            <span>Posté par <strong><?= htmlspecialchars($question['username']) ?></strong></span>
                         </div>
                         <div class="meta-item">
                             <i class="fas fa-clock"></i>
-                            <span>Il y a 2 heures</span>
+                            <span><?= getTimeAgo($question['created_at']) ?></span>
                         </div>
                         <div class="meta-item">
                             <i class="fas fa-eye"></i>
-                            <span>234 vues</span>
+                            <span><?= $question['views'] ?> vues</span>
                         </div>
                         <div class="meta-item">
                             <i class="fas fa-comment"></i>
-                            <span>3 réponses</span>
+                            <span><?= count($answers) ?> réponse<?= count($answers) > 1 ? 's' : '' ?></span>
                         </div>
                     </div>
 
                     <div class="question-tags">
-                        <span class="tag">réparation</span>
-                        <span class="tag">smartphone</span>
-                        <span class="tag">écran</span>
+                        <?php foreach ($tags as $tag): ?>
+                            <span class="tag">#<?= htmlspecialchars($tag['name']) ?></span>
+                        <?php endforeach; ?>
                     </div>
 
                     <div class="question-body">
-                        <p>Bonjour à tous,</p>
-                        <p>J'ai un iPhone 11 dont l'écran s'est fissuré suite à une chute. L'écran fonctionne encore mais les fissures sont vraiment gênantes et je crains qu'elles s'aggravent.</p>
-                        <p>J'aimerais savoir si quelqu'un a déjà tenté de réparer un écran de smartphone soi-même. Voici mes questions :</p>
-                        <ul>
-                            <li>Est-ce que c'est réellement faisable pour quelqu'un sans expérience ?</li>
-                            <li>Quels outils spécifiques sont nécessaires ?</li>
-                            <li>Où puis-je trouver des pièces de rechange de bonne qualité ?</li>
-                            <li>Y a-t-il des tutoriels vidéo recommandés ?</li>
-                            <li>Combien de temps prend généralement cette réparation ?</li>
-                        </ul>
-                        <p>Le devis dans un magasin de réparation est assez élevé (environ 200€), donc je me demande si ça vaut le coup d'essayer par moi-même.</p>
-                        <p>Merci d'avance pour vos conseils et retours d'expérience !</p>
+<?= nl2br(htmlspecialchars($question['content'])) ?>
                     </div>
 
                     <div class="question-actions">
                         <button class="action-btn">
-                            <i class="fas fa-share"></i>
-                            Partager
+                            <i class="fas fa-share"></i> Partager
                         </button>
                         <button class="action-btn">
-                            <i class="fas fa-bookmark"></i>
-                            Sauvegarder
+                            <i class="fas fa-bookmark"></i> Sauvegarder
                         </button>
                         <button class="action-btn">
-                            <i class="fas fa-flag"></i>
-                            Signaler
+                            <i class="fas fa-flag"></i> Signaler
                         </button>
                     </div>
 
                     <div class="question-author">
-                        <img src="https://ui-avatars.com/api/?name=Marie+Dubois&background=FF9500&color=fff&size=60" alt="Marie" class="author-avatar">
+                        <?php 
+                        $avatarUrl = !empty($question['avatar']) 
+                            ? htmlspecialchars($question['avatar']) 
+                            : "https://ui-avatars.com/api/?name=" . urlencode($question['username']) . "&background=FF9500&color=fff&size=60";
+                        ?>
+                        <img src="<?= $avatarUrl ?>" alt="<?= htmlspecialchars($question['username']) ?>" class="author-avatar">
                         <div class="author-info">
-                            <div class="author-name">Marie Dubois</div>
+                            <div class="author-name"><?= htmlspecialchars($question['username']) ?></div>
                             <div class="author-stats">
-                                <span><i class="fas fa-medal"></i> 245 points</span>
-                                <span><i class="fas fa-question"></i> 12 questions</span>
-                                <span><i class="fas fa-comment"></i> 38 réponses</span>
+                                <span><i class="fas fa-medal"></i> <?= $question['points'] ?? 0 ?> points</span>
+                                <span><i class="fas fa-question"></i> <?= $question['user_questions'] ?? 0 ?> questions</span>
+                                <span><i class="fas fa-comment"></i> <?= $question['user_answers'] ?? 0 ?> réponses</span>
                             </div>
                         </div>
                     </div>
@@ -861,43 +848,172 @@
         </div>
 
         <!-- Answers Section -->
+        <?php if (!empty($answers)): ?>
         <div class="answers-section">
             <div class="answers-header">
-                <h2>3 Réponses</h2>
-                <select class="sort-select">
-                    <option>Plus récentes</option>
-                    <option>Plus votées</option>
-                    <option>Plus anciennes</option>
-                </select>
+                <h2><?= count($answers) ?> Réponse<?= count($answers) > 1 ? 's' : '' ?></h2>
             </div>
 
-            <!-- Accepted Answer -->
-            <div class="answer-item accepted-answer">
-                <span class="accepted-badge">
-                    <i class="fas fa-check-circle"></i>
-                    Réponse acceptée
-                </span>
-                <div class="vote-section">
-                    <button class="vote-btn">
+            <?php foreach ($answers as $answer): ?>
+            <div class="answer-item <?= $answer['is_accepted'] ? 'accepted-answer' : '' ?>">
+                <?php if ($answer['is_accepted']): ?>
+                    <span class="accepted-badge">
+                        <i class="fas fa-check-circle"></i>
+                        Réponse acceptée
+                    </span>
+                <?php endif; ?>
+                
+                <!-- ANSWER VOTING -->
+                <div class="vote-container">
+                    <?php $answerUserVote = $answerVotes[$answer['id']] ?? 0; ?>
+                    <button class="vote-btn vote-up <?= $answerUserVote == 1 ? 'voted' : '' ?>" 
+                            data-type="answer" 
+                            data-id="<?= $answer['id'] ?>" 
+                            data-vote="1">
                         <i class="fas fa-chevron-up"></i>
                     </button>
-                    <div class="vote-count">28</div>
-                    <button class="vote-btn">
+                    
+                    <span class="vote-count <?= $answer['votes'] > 0 ? 'positive' : ($answer['votes'] < 0 ? 'negative' : '') ?>">
+                        <?= $answer['votes'] ?>
+                    </span>
+                    
+                    <button class="vote-btn vote-down <?= $answerUserVote == -1 ? 'voted' : '' ?>" 
+                            data-type="answer" 
+                            data-id="<?= $answer['id'] ?>" 
+                            data-vote="-1">
                         <i class="fas fa-chevron-down"></i>
                     </button>
                 </div>
+                
                 <div class="answer-content">
                     <div class="answer-body">
-                        <p>Bonjour Marie,</p>
-                        <p>J'ai déjà réparé plusieurs écrans d'iPhone, dont un iPhone 11 comme le tien. C'est tout à fait faisable, même pour un débutant, mais il faut être méticuleux.</p>
-                        <p><strong>Voici ce dont tu auras besoin :</strong></p>
-                        <ul>
-                            <li><strong>Kit d'outils</strong> : ventouses, tournevis de précision (Pentalobe et Phillips), spatules en plastique</li>
-                            <li><strong>Écran de remplacement</strong> : je recommande iFixit ou Amazon (vérifie les avis)</li>
-                            <li><strong>Tapis magnétique</strong> : pour ne pas perdre les vis (elles sont minuscules !)</li>
-                        </ul>
-                        <p><strong>Tutoriels recommandés :</strong></p>
-                        <p>Le site iFixit a un excellent guide pas à pas spécifique pour l'iPhone 11. Il y a aussi d'excellentes vidéos YouTube de "JerryRigEverything" et "REWA Technology".</p>
-                        <p><strong>Temps de réparation :</strong> Compte environ 1h30-2h pour une première fois.</p>
-                        <p><strong>Conseil important :</strong> Fais très attention à la nappe de l'écran et aux connexions Face ID. Si tu endommages le module Face ID, seul Apple peut le réparer.</p>
+<?= nl2br(htmlspecialchars($answer['content'])) ?>
                     </div>
+                    <div class="answer-footer">
+                        <div class="question-meta">
+                            <?php 
+                            $answerAvatarUrl = !empty($answer['avatar']) 
+                                ? htmlspecialchars($answer['avatar']) 
+                                : "https://ui-avatars.com/api/?name=" . urlencode($answer['username']) . "&background=28a745&color=fff&size=45";
+                            ?>
+                            <img src="<?= $answerAvatarUrl ?>" alt="<?= htmlspecialchars($answer['username']) ?>" class="user-avatar">
+                            <span>Répondu par <strong><?= htmlspecialchars($answer['username']) ?></strong></span>
+                            <span> • </span>
+                            <span><?= getTimeAgo($answer['created_at']) ?></span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <?php endforeach; ?>
+        </div>
+        <?php endif; ?>
+
+        <!-- Answer Form -->
+        <?php if ($userId): ?>
+        <div class="answer-form">
+            <h3>Votre Réponse</h3>
+            <form id="answerForm">
+                <input type="hidden" name="question_id" value="<?= $question['id'] ?>">
+                <div class="form-group">
+                    <label><i class="fas fa-pen"></i> Partagez votre expérience</label>
+                    <textarea name="content" placeholder="Rédigez votre réponse ici..." required></textarea>
+                </div>
+                <button type="submit" class="submit-btn" id="submitAnswerBtn">
+                    <i class="fas fa-paper-plane"></i>
+                    Publier ma réponse
+                </button>
+            </form>
+        </div>
+        <?php else: ?>
+        <div class="answer-form">
+            <h3>🔒 Vous devez être connecté pour répondre</h3>
+            <p>
+                <a href="login.php?redirect=question-detail.php?id=<?= $question['id'] ?>">Se connecter</a> 
+                ou 
+                <a href="register.php">S'inscrire</a>
+            </p>
+        </div>
+        <?php endif; ?>
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <div class="footer-content">
+            <div class="footer-section">
+                <h4>🌱 À Propos</h4>
+                <p>ReUseMe est la plateforme d'échange et de vente d'objets d'occasion qui favorise la consommation responsable.</p>
+            </div>
+            <div class="footer-section">
+                <h4>🔗 Liens Rapides</h4>
+                <ul>
+                    <li><a href="#">Produits</a></li>
+                    <li><a href="forum.php">Forum</a></li>
+                    <li><a href="#">Contact</a></li>
+                </ul>
+            </div>
+            <div class="footer-section">
+                <h4>📱 Nous Suivre</h4>
+                <div class="social-links">
+                    <a href="#"><i class="fab fa-facebook-f"></i></a>
+                    <a href="#"><i class="fab fa-twitter"></i></a>
+                    <a href="#"><i class="fab fa-instagram"></i></a>
+                    <a href="#"><i class="fab fa-linkedin-in"></i></a>
+                </div>
+            </div>
+        </div>
+        <div class="footer-bottom">
+            <p>&copy; 2025 ReUseMe. Tous droits réservés.</p>
+        </div>
+    </footer>
+
+    <script src="../../assets/js/forum-voting.js"></script>
+    <script>
+        // Answer form submission
+        <?php if ($userId): ?>
+        document.getElementById('answerForm')?.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            
+            const submitBtn = document.getElementById('submitAnswerBtn');
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Publication...';
+            
+            const formData = new FormData(this);
+            
+            try {
+                const response = await fetch('../../controllers/submit-answer.php', {
+                    method: 'POST',
+                    body: formData
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    showAlert(result.message, 'success');
+                    setTimeout(() => location.reload(), 1500);
+                } else {
+                    showAlert(result.message, 'error');
+                    submitBtn.disabled = false;
+                    submitBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Publier ma réponse';
+                }
+            } catch (error) {
+                showAlert('Une erreur est survenue.', 'error');
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = '<i class="fas fa-paper-plane"></i> Publier ma réponse';
+            }
+        });
+        <?php endif; ?>
+        
+        function showAlert(message, type) {
+            const alertDiv = document.getElementById('alertMessage');
+            alertDiv.className = `alert alert-${type} show`;
+            alertDiv.textContent = message;
+            
+            setTimeout(() => {
+                alertDiv.classList.remove('show');
+            }, 5000);
+            
+            alertDiv.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    </script>
+</body>
+</html>
